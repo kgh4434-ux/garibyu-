@@ -1392,27 +1392,62 @@ function saveMapping(m) {
 var settleMapping = loadMapping();
 var settle_wb = null;
 
+var mapEditIdx = -1;
 function renderMapping() {
   var area = document.getElementById('settleMappingArea');
   if (!area) return;
   var html = '<table style="width:100%;border-collapse:collapse;"><thead><tr>'
     + '<th style="text-align:left;padding:6px;border-bottom:1px solid var(--line);font-size:11px;color:var(--muted);">거래처 표기</th>'
     + '<th style="text-align:left;padding:6px;border-bottom:1px solid var(--line);font-size:11px;color:var(--muted);">우리 옵션 키워드</th>'
-    + '<th style="width:60px;border-bottom:1px solid var(--line);"></th></tr></thead><tbody>';
+    + '<th style="width:120px;border-bottom:1px solid var(--line);"></th></tr></thead><tbody>';
   for (var i=0; i<settleMapping.length; i++) {
     var m = settleMapping[i];
-    html += '<tr><td style="padding:6px;border-bottom:1px solid #f1f5f9;">' + m.vendor + '</td>'
-      + '<td style="padding:6px;border-bottom:1px solid #f1f5f9;">' + m.ours + '</td>'
-      + '<td style="padding:6px;border-bottom:1px solid #f1f5f9;text-align:center;">'
-      + '<button data-mapdel="' + i + '" style="font-size:11px;color:var(--bad);border-color:#fecaca;padding:2px 8px;">삭제</button></td></tr>';
+    if (i === mapEditIdx) {
+      html += '<tr style="background:#eff6ff;">'
+        + '<td style="padding:6px;border-bottom:1px solid #f1f5f9;"><input type="text" id="mapEditVendor" value="' + String(m.vendor).replace(/"/g,'&quot;') + '" style="width:95%;padding:4px 6px;font-size:12px;"></td>'
+        + '<td style="padding:6px;border-bottom:1px solid #f1f5f9;"><input type="text" id="mapEditOurs" value="' + String(m.ours).replace(/"/g,'&quot;') + '" style="width:95%;padding:4px 6px;font-size:12px;"></td>'
+        + '<td style="padding:6px;border-bottom:1px solid #f1f5f9;text-align:center;white-space:nowrap;">'
+        + '<button data-mapsave="' + i + '" style="font-size:11px;background:var(--acc);color:#fff;border-color:var(--acc);padding:2px 8px;margin-right:4px;">저장</button>'
+        + '<button data-mapcancel="1" style="font-size:11px;padding:2px 8px;">취소</button>'
+        + '</td></tr>';
+    } else {
+      html += '<tr><td style="padding:6px;border-bottom:1px solid #f1f5f9;">' + m.vendor + '</td>'
+        + '<td style="padding:6px;border-bottom:1px solid #f1f5f9;">' + m.ours + '</td>'
+        + '<td style="padding:6px;border-bottom:1px solid #f1f5f9;text-align:center;white-space:nowrap;">'
+        + '<button data-mapedit="' + i + '" style="font-size:11px;padding:2px 8px;margin-right:4px;">수정</button>'
+        + '<button data-mapdel="' + i + '" style="font-size:11px;color:var(--bad);border-color:#fecaca;padding:2px 8px;">삭제</button></td></tr>';
+    }
   }
   html += '</tbody></table>';
   area.innerHTML = html;
   area.querySelectorAll('button[data-mapdel]').forEach(function(b){
     b.addEventListener('click', function(){
+      if (!confirm('이 매핑을 삭제할까요?')) return;
       settleMapping.splice(parseInt(b.dataset.mapdel,10), 1);
+      mapEditIdx = -1;
       saveMapping(settleMapping); renderMapping();
     });
+  });
+  area.querySelectorAll('button[data-mapedit]').forEach(function(b){
+    b.addEventListener('click', function(){
+      mapEditIdx = parseInt(b.dataset.mapedit,10);
+      renderMapping();
+    });
+  });
+  area.querySelectorAll('button[data-mapsave]').forEach(function(b){
+    b.addEventListener('click', function(){
+      var i = parseInt(b.dataset.mapsave,10);
+      var v = document.getElementById('mapEditVendor').value.trim();
+      var o = document.getElementById('mapEditOurs').value.trim();
+      if (!v || !o) { toast('두 칸 모두 입력하세요', true); return; }
+      settleMapping[i] = { vendor:v, ours:o };
+      mapEditIdx = -1;
+      saveMapping(settleMapping); renderMapping();
+      toast('매핑 수정됨');
+    });
+  });
+  area.querySelectorAll('button[data-mapcancel]').forEach(function(b){
+    b.addEventListener('click', function(){ mapEditIdx = -1; renderMapping(); });
   });
 }
 
