@@ -111,6 +111,7 @@
 <aside>
   <div class="menu active" data-page="page-review">리뷰/실주문</div>
   <div class="menu" data-page="page-collect">주문수집</div>
+  <div class="menu" data-page="page-settle">정산 대조</div>
 </aside>
 
 <main>
@@ -266,6 +267,54 @@
       <button id="dispHistoryRefresh" style="font-size:11px;">새로고침</button>
     </div>
     <div id="dispHistoryArea" style="font-size:12px;color:var(--muted);">불러오는 중…</div>
+  </div>
+</div>
+<div id="page-settle" class="page">
+  <h2 style="margin:0 0 6px;font-size:18px;">정산 대조</h2>
+  <p style="color:var(--muted);font-size:13px;margin:0 0 16px;">거래처 정산 파일 업로드 → 우리 발주 이력(누적)과 품목별 수량 자동 대조.</p>
+
+  <div class="card" style="margin-bottom:14px;">
+    <h3>① 거래처 · 기간 선택</h3>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+      <span class="ctrl-label">거래처:</span>
+      <select id="settleVendor">
+        <option value="palm">팜플러스</option>
+        <option value="jeniu">재니유</option>
+        <option value="handon">한돈두돈</option>
+        <option value="jumi">주미겸</option>
+      </select>
+      <span class="ctrl-label">기간:</span>
+      <input type="date" id="settleFrom" />
+      <span>~</span>
+      <input type="date" id="settleTo" />
+      <span id="settleOurInfo" style="margin-left:auto;color:var(--muted);font-size:12px;"></span>
+    </div>
+  </div>
+
+  <div class="card" style="margin-bottom:14px;">
+    <h3>② 거래처 정산 파일 (.xlsx/.csv) — 날짜·품목·수량 컬럼 필요</h3>
+    <div class="upload">
+      <input type="file" id="settleFile" accept=".xlsx,.xls,.csv" />
+      <div class="filename" id="settleFileName"></div>
+    </div>
+    <div style="margin-top:12px;display:flex;gap:8px;align-items:center;">
+      <button class="primary" id="settleRunBtn" disabled>대조 실행</button>
+      <button id="settleClearBtn">파일 취소</button>
+      <span id="settleStatus" style="margin-left:auto;color:var(--muted);font-size:12px;">파일 업로드 후 대조 실행</span>
+    </div>
+  </div>
+
+  <div id="settleResultArea"></div>
+
+  <div class="card" style="margin-top:14px;">
+    <h3>③ 상품명 매핑 테이블</h3>
+    <div id="settleMappingArea" style="font-size:12px;"></div>
+    <div style="margin-top:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+      <input type="text" id="mapVendorName" placeholder="거래처 표기 (예: 레몬S70과)" style="min-width:200px;" />
+      <input type="text" id="mapOurKeyword" placeholder="우리 옵션 키워드 (예: 팬시 레몬 7kg)" style="min-width:220px;" />
+      <button id="mapAddBtn">매핑 추가</button>
+    </div>
+    <div style="color:var(--muted);font-size:11px;margin-top:8px;">거래처가 새 품목명을 쓰면 여기 추가 → 다음 정산부터 자동 인식 (브라우저에 저장)</div>
   </div>
 </div>
 </main>
@@ -991,6 +1040,7 @@ document.querySelectorAll('aside .menu').forEach(function(m){
     document.querySelectorAll('.page').forEach(function(p){ p.classList.remove('active'); });
     document.getElementById(m.dataset.page).classList.add('active');
     if (m.dataset.page === 'page-collect') loadDispatchHistory();
+    if (m.dataset.page === 'page-settle') renderMapping();
   });
 });
 
@@ -1320,6 +1370,232 @@ async function loadDispatchHistory() {
     area.textContent = '이력 로드 실패: ' + (e.message || e);
   }
 }
+
+// ============ 정산 대조 ============
+var DEFAULT_MAPPING = [
+  { vendor:'레몬S25과', ours:'팬시 레몬 2.5kg' },
+  { vendor:'레몬S35과', ours:'팬시 레몬 3.5kg' },
+  { vendor:'레몬F45과', ours:'팬시 레몬 대과 5.4kg' },
+  { vendor:'미트폴마스코바도1kg', ours:'미트폴 비정제 원당 1kg' },
+  { vendor:'미트폴마스코바도1kg*3', ours:'미트폴 비정제 원당 1kgX3개' }
+];
+function loadMapping() {
+  try {
+    var raw = localStorage.getItem('settleMapping');
+    if (raw) return JSON.parse(raw);
+  } catch(e) {}
+  return DEFAULT_MAPPING.slice();
+}
+function saveMapping(m) {
+  try { localStorage.setItem('settleMapping', JSON.stringify(m)); } catch(e) {}
+}
+var settleMapping = loadMapping();
+var settle_wb = null;
+
+function renderMapping() {
+  var area = document.getElementById('settleMappingArea');
+  if (!area) return;
+  var html = '<table style="width:100%;border-collapse:collapse;"><thead><tr>'
+    + '<th style="text-align:left;padding:6px;border-bottom:1px solid var(--line);font-size:11px;color:var(--muted);">거래처 표기</th>'
+    + '<th style="text-align:left;padding:6px;border-bottom:1px solid var(--line);font-size:11px;color:var(--muted);">우리 옵션 키워드</th>'
+    + '<th style="width:60px;border-bottom:1px solid var(--line);"></th></tr></thead><tbody>';
+  for (var i=0; i<settleMapping.length; i++) {
+    var m = settleMapping[i];
+    html += '<tr><td style="padding:6px;border-bottom:1px solid #f1f5f9;">' + m.vendor + '</td>'
+      + '<td style="padding:6px;border-bottom:1px solid #f1f5f9;">' + m.ours + '</td>'
+      + '<td style="padding:6px;border-bottom:1px solid #f1f5f9;text-align:center;">'
+      + '<button data-mapdel="' + i + '" style="font-size:11px;color:var(--bad);border-color:#fecaca;padding:2px 8px;">삭제</button></td></tr>';
+  }
+  html += '</tbody></table>';
+  area.innerHTML = html;
+  area.querySelectorAll('button[data-mapdel]').forEach(function(b){
+    b.addEventListener('click', function(){
+      settleMapping.splice(parseInt(b.dataset.mapdel,10), 1);
+      saveMapping(settleMapping); renderMapping();
+    });
+  });
+}
+
+// 정산 파일 파싱 (날짜·품목·수량 자동 탐지)
+function parseSettleFile(wb) {
+  var ws = wb.Sheets[wb.SheetNames[0]];
+  var raw = XLSX.utils.sheet_to_json(ws, { header:1, defval:null });
+  // 헤더 행 찾기: '품목'|'상품'|'상품명' 과 '수량' 둘 다 있는 행
+  var hdrIdx = -1, cols = {};
+  for (var i=0; i<Math.min(12, raw.length); i++) {
+    var r = raw[i] || [];
+    var hasItem = -1, hasQty = -1, hasDate = -1;
+    for (var j=0; j<r.length; j++) {
+      var v = String(r[j] || '').trim();
+      if (hasItem < 0 && (v === '품목' || v === '상품' || v === '상품명' || v === '제품명')) hasItem = j;
+      if (hasQty  < 0 && (v === '수량' || v === '개수' || v === '주문수량')) hasQty = j;
+      if (hasDate < 0 && (v === '날짜' || v === '일자' || v === '판매일')) hasDate = j;
+    }
+    if (hasItem >= 0 && hasQty >= 0) { hdrIdx = i; cols = { item:hasItem, qty:hasQty, date:hasDate }; break; }
+  }
+  if (hdrIdx < 0) return { rows: [], error: '헤더(품목·수량) 인식 실패' };
+  var rows = [];
+  for (var k=hdrIdx+1; k<raw.length; k++) {
+    var r2 = raw[k]; if (!r2) continue;
+    var item = String(r2[cols.item] || '').trim();
+    var qtyRaw = r2[cols.qty];
+    if (!item) continue;
+    var qty = parseFloat(String(qtyRaw).replace(/[^0-9.\-]/g,''));
+    if (isNaN(qty)) continue;
+    var dt = cols.date >= 0 ? r2[cols.date] : null;
+    rows.push({ item: item, qty: qty, date: dt });
+  }
+  return { rows: rows };
+}
+
+async function runSettle() {
+  var status = document.getElementById('settleStatus');
+  var vendorId = document.getElementById('settleVendor').value;
+  var from = document.getElementById('settleFrom').value;
+  var to = document.getElementById('settleTo').value;
+  if (!settle_wb) { toast('정산 파일을 먼저 업로드하세요', true); return; }
+  status.textContent = '대조 중…';
+  try {
+    // 1) 거래처 정산 파일 집계
+    var parsed = parseSettleFile(settle_wb);
+    if (parsed.error) { toast(parsed.error, true); status.textContent = parsed.error; return; }
+    var vendorAgg = {};
+    parsed.rows.forEach(function(r){ vendorAgg[r.item] = (vendorAgg[r.item]||0) + r.qty; });
+
+    // 2) 우리 발주 이력 조회 (vendor_dispatches)
+    var q = sb.from('vendor_dispatches').select('data,dispatched_at').eq('vendor_id', vendorId).limit(20000);
+    if (from) q = q.gte('dispatched_at', from + 'T00:00:00');
+    if (to)   q = q.lte('dispatched_at', to + 'T23:59:59');
+    var res = await q;
+    if (res.error) throw res.error;
+    var ourRows = res.data || [];
+    document.getElementById('settleOurInfo').textContent = '우리 발주 이력: ' + ourRows.length + '건';
+
+    // 우리 발주를 매핑 키워드별로 집계
+    var ourAgg = {};
+    ourRows.forEach(function(row){
+      var d = row.data || {};
+      var prod = d.__product || d['상품명'] || d['등록상품명'] || '';
+      var opt = (d['옵션정보'] || d['등록옵션명'] || d['옵션명'] || '').toString();
+      var text = prod + ' ' + opt;
+      var qty = parseFloat(d['주문수량'] || d['수량'] || d['상품수량'] || d['구매수(수량)'] || d['주문건수'] || 1) || 1;
+      // 매핑 키워드로 분류
+      var found = null;
+      for (var i=0; i<settleMapping.length; i++) {
+        if (text.indexOf(settleMapping[i].ours) >= 0) { found = settleMapping[i].vendor; break; }
+      }
+      var key = found || ('[미매핑] ' + (prod || opt).slice(0,30));
+      ourAgg[key] = (ourAgg[key]||0) + qty;
+    });
+
+    // 3) 대조
+    var allKeys = {};
+    Object.keys(vendorAgg).forEach(function(k){ allKeys[k]=1; });
+    Object.keys(ourAgg).forEach(function(k){ allKeys[k]=1; });
+    var results = [];
+    var cntMatch=0, cntDiff=0, cntOurOnly=0, cntVendorOnly=0;
+    var sumOur=0, sumVendor=0;
+    Object.keys(allKeys).sort().forEach(function(k){
+      var ov = ourAgg[k] || 0;
+      var vv = vendorAgg[k] || 0;
+      sumOur += ov; sumVendor += vv;
+      var st;
+      if (ov > 0 && vv > 0) { st = (ov === vv) ? '일치' : '불일치'; if (ov===vv) cntMatch++; else cntDiff++; }
+      else if (ov > 0) { st = '거래처 누락'; cntOurOnly++; }
+      else { st = '우리 누락'; cntVendorOnly++; }
+      var ours = '';
+      for (var i=0;i<settleMapping.length;i++) if (settleMapping[i].vendor === k) { ours = settleMapping[i].ours; break; }
+      results.push({ status:st, item:k, ours:ours, our:ov, vendor:vv, diff:ov-vv });
+    });
+
+    // 4) 렌더
+    var area = document.getElementById('settleResultArea');
+    var h = '<div class="stats" style="grid-template-columns:repeat(4,1fr);">'
+      + '<div class="stat ok"><div class="v">' + cntMatch + '</div><div class="l">일치</div></div>'
+      + '<div class="stat bad"><div class="v">' + cntDiff + '</div><div class="l">수량 불일치</div></div>'
+      + '<div class="stat warn"><div class="v">' + cntOurOnly + '</div><div class="l">거래처 누락</div></div>'
+      + '<div class="stat warn"><div class="v">' + cntVendorOnly + '</div><div class="l">우리 누락</div></div>'
+      + '</div>';
+    h += '<div class="card"><h3>품목별 대조 결과</h3><div style="overflow:auto;"><table><thead><tr>'
+      + '<th>상태</th><th>품목(거래처)</th><th>우리 옵션</th>'
+      + '<th style="text-align:right;">우리</th><th style="text-align:right;">거래처</th><th style="text-align:right;">차이</th>'
+      + '</tr></thead><tbody>';
+    results.forEach(function(r){
+      var pill = r.status==='일치' ? '<span class="pill real">일치</span>'
+        : (r.status==='불일치' ? '<span class="pill fake">불일치</span>'
+        : '<span class="badge-warn">'+r.status+'</span>');
+      var bg = r.status==='일치' ? '#f0fdf4' : (r.status==='불일치' ? '#fef2f2' : '#fffbeb');
+      var dc = r.diff === 0 ? '' : 'color:' + (r.status==='불일치'?'var(--bad)':'var(--warn)') + ';font-weight:700;';
+      h += '<tr style="background:'+bg+';"><td>'+pill+'</td><td>'+r.item+'</td><td>'+(r.ours||'-')+'</td>'
+        + '<td style="text-align:right;">'+r.our+'</td><td style="text-align:right;">'+r.vendor+'</td>'
+        + '<td style="text-align:right;'+dc+'">'+(r.diff>0?'+':'')+r.diff+'</td></tr>';
+    });
+    h += '</tbody><tfoot><tr style="font-weight:700;background:var(--soft);">'
+      + '<td colspan="3">합계</td><td style="text-align:right;">'+sumOur+'</td>'
+      + '<td style="text-align:right;">'+sumVendor+'</td>'
+      + '<td style="text-align:right;color:'+(sumOur!==sumVendor?'var(--bad)':'')+';">'+(sumOur-sumVendor>0?'+':'')+(sumOur-sumVendor)+'</td>'
+      + '</tr></tfoot></table></div>'
+      + '<div style="margin-top:10px;"><button id="settleExportBtn">대조 결과 엑셀 다운로드</button></div></div>';
+    area.innerHTML = h;
+
+    var ex = document.getElementById('settleExportBtn');
+    if (ex) ex.addEventListener('click', function(){
+      var wb2 = XLSX.utils.book_new();
+      var out = results.map(function(r){
+        return { '상태':r.status, '품목(거래처)':r.item, '우리 옵션':r.ours, '우리 수량':r.our, '거래처 수량':r.vendor, '차이':r.diff };
+      });
+      XLSX.utils.book_append_sheet(wb2, XLSX.utils.json_to_sheet(out), '정산대조');
+      XLSX.writeFile(wb2, '정산대조_' + (from||'') + '_' + (to||'') + '.xlsx');
+      toast('엑셀 다운로드 완료');
+    });
+
+    status.textContent = '대조 완료 · 거래처 ' + parsed.rows.length + '행 / 우리 ' + ourRows.length + '건';
+    toast('대조 완료');
+  } catch(e) {
+    console.error(e);
+    toast('대조 실패: ' + (e.message||e), true);
+    status.textContent = '실패';
+  }
+}
+
+// 정산 바인딩
+(function(){
+  var sf = document.getElementById('settleFile');
+  if (sf) sf.addEventListener('change', async function(){
+    var f = sf.files[0]; if (!f) return;
+    var nameEl = document.getElementById('settleFileName');
+    nameEl.textContent = '로드 중: ' + f.name;
+    try {
+      settle_wb = await loadFile(f);
+      nameEl.textContent = '✓ ' + f.name;
+      document.getElementById('settleRunBtn').disabled = false;
+    } catch(e) { nameEl.textContent = '✗ 읽기 실패: ' + (e.message||e); }
+  });
+  var rb = document.getElementById('settleRunBtn'); if (rb) rb.addEventListener('click', runSettle);
+  var cb = document.getElementById('settleClearBtn'); if (cb) cb.addEventListener('click', function(){
+    settle_wb = null;
+    document.getElementById('settleFile').value = '';
+    document.getElementById('settleFileName').textContent = '';
+    document.getElementById('settleRunBtn').disabled = true;
+    document.getElementById('settleResultArea').innerHTML = '';
+    document.getElementById('settleStatus').textContent = '파일 업로드 후 대조 실행';
+  });
+  var ab = document.getElementById('mapAddBtn'); if (ab) ab.addEventListener('click', function(){
+    var v = document.getElementById('mapVendorName').value.trim();
+    var o = document.getElementById('mapOurKeyword').value.trim();
+    if (!v || !o) { toast('두 칸 모두 입력하세요', true); return; }
+    settleMapping.push({ vendor:v, ours:o });
+    saveMapping(settleMapping); renderMapping();
+    document.getElementById('mapVendorName').value = '';
+    document.getElementById('mapOurKeyword').value = '';
+    toast('매핑 추가됨');
+  });
+  renderMapping();
+  // 기본 기간: 최근 7일
+  var t = new Date(); var f7 = new Date(t.getTime() - 6*86400000);
+  var fEl = document.getElementById('settleFrom'); if (fEl) fEl.value = f7.toISOString().slice(0,10);
+  var tEl = document.getElementById('settleTo');   if (tEl) tEl.value = t.toISOString().slice(0,10);
+})();
 
 // 주문수집 바인딩
 document.getElementById('cf1').addEventListener('change', function(){ handleCollectFile('smart', this, document.getElementById('cn1')); });
