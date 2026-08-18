@@ -1390,6 +1390,22 @@ function saveMapping(m) {
   try { localStorage.setItem('settleMapping', JSON.stringify(m)); } catch(e) {}
 }
 var settleMapping = loadMapping();
+
+// 키워드 매칭 — 키워드의 핵심 토큰(한글단어/숫자+단위)이 모두 텍스트에 있으면 매칭
+function matchKeyword(text, keyword) {
+  if (!text || !keyword) return false;
+  var t = String(text).replace(/\s+/g,' ');
+  if (t.indexOf(keyword) >= 0) return true;
+  // 토큰 분해: 숫자+kg / 한글단어 / X숫자개
+  var tokens = String(keyword).match(/[0-9]+(?:\.[0-9]+)?\s*kg|[0-9]+\s*개|[가-힣]+/gi) || [];
+  if (!tokens.length) return false;
+  for (var i=0; i<tokens.length; i++) {
+    var tk = tokens[i].replace(/\s+/g,'');
+    // 텍스트에서도 공백 제거 후 비교
+    if (t.replace(/\s+/g,'').indexOf(tk) < 0) return false;
+  }
+  return true;
+}
 var settle_wb = null;
 
 var mapEditIdx = -1;
@@ -1507,17 +1523,27 @@ async function runSettle() {
     document.getElementById('settleOurInfo').textContent = '우리 발주 이력: ' + ourRows.length + '건';
 
     // 우리 발주를 매핑 키워드별로 집계
+    // 중요: 상품명에 여러 용량이 나열되는 경우(예: "팬시 레몬 3.5kg, 1.6kg, 2.5kg")가 있어
+    //       실제 주문 용량이 담긴 '옵션값'을 먼저 매칭하고, 옵션에서 못 찾을 때만 상품명으로 폴백
     var ourAgg = {};
     ourRows.forEach(function(row){
       var d = row.data || {};
-      var prod = d.__product || d['상품명'] || d['등록상품명'] || '';
-      var opt = (d['옵션정보'] || d['등록옵션명'] || d['옵션명'] || '').toString();
-      var text = prod + ' ' + opt;
+      var prod = (d.__product || d['상품명'] || d['등록상품명'] || '').toString();
+      var opt  = (d['옵션정보'] || d['등록옵션명'] || d['옵션명'] || d['노출상품명(옵션명)'] || '').toString();
       var qty = parseFloat(d['주문수량'] || d['수량'] || d['상품수량'] || d['구매수(수량)'] || d['주문건수'] || 1) || 1;
-      // 매핑 키워드로 분류
       var found = null;
-      for (var i=0; i<settleMapping.length; i++) {
-        if (text.indexOf(settleMapping[i].ours) >= 0) { found = settleMapping[i].vendor; break; }
+      // 1순위: 옵션값에서 매칭 (실제 주문 규격)
+      if (opt) {
+        for (var i=0; i<settleMapping.length; i++) {
+          if (matchKeyword(opt, settleMapping[i].ours)) { found = settleMapping[i].vendor; break; }
+        }
+      }
+      // 2순위: 상품명 + 옵션 합친 텍스트로 매칭
+      if (!found) {
+        var text = prod + ' ' + opt;
+        for (var j=0; j<settleMapping.length; j++) {
+          if (matchKeyword(text, settleMapping[j].ours)) { found = settleMapping[j].vendor; break; }
+        }
       }
       var key = found || ('[미매핑] ' + (prod || opt).slice(0,30));
       ourAgg[key] = (ourAgg[key]||0) + qty;
