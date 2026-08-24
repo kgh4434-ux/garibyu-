@@ -1248,15 +1248,27 @@ async function dispatchOrders() {
     }
     collect_results_groups = groups;
 
-    // DB 저장 (중복은 source+source_order_id 무시 — 단순화: 전부 insert)
+    // DB 저장 — 같은 주문 라인(source+주문번호+거래처+상품/옵션)은 중복 저장 안 됨
+    var savedCount = 0, skippedCount = 0;
     if (dbRows.length) {
-      var resp = await sb.from('vendor_dispatches').insert(dbRows);
-      if (resp.error) { console.warn(resp.error); toast('DB 저장 실패: ' + resp.error.message, true); }
+      var resp = await sb.from('vendor_dispatches').upsert(dbRows, {
+        onConflict: 'source,source_order_id,vendor_id,product_sig',
+        ignoreDuplicates: true
+      }).select('id');
+      if (resp.error) {
+        console.warn(resp.error);
+        toast('DB 저장 실패: ' + resp.error.message, true);
+      } else {
+        savedCount = (resp.data || []).length;
+        skippedCount = dbRows.length - savedCount;
+      }
     }
 
     renderDispatchResult();
-    status.textContent = '변환 완료 · 총 ' + allRows.length + '건';
-    toast('변환 완료 ' + allRows.length + '건 (DB 저장)');
+    var msg = '변환 완료 · 총 ' + allRows.length + '건 (신규 저장 ' + savedCount + '건'
+      + (skippedCount > 0 ? ', 이미 등록된 중복 ' + skippedCount + '건 건너뜀' : '') + ')';
+    status.textContent = msg;
+    toast(skippedCount > 0 ? ('중복 ' + skippedCount + '건 제외하고 ' + savedCount + '건 저장') : ('변환 완료 ' + savedCount + '건 저장'));
     loadDispatchHistory();
   } catch (e) {
     toast('변환 실패: ' + (e.message || e), true);
