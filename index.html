@@ -1384,15 +1384,25 @@ async function loadDispatchHistory() {
 }
 
 // ============ 정산 대조 ============
+// 매핑 순서 = 매칭 우선순위 (위에서부터 첫 매칭 채택). 좁은 조건을 위에 둘 것.
+// 키워드는 실제 주문 데이터 표기 기준. 상품명엔 '미트폴'이 없고 '원당/마스코바도/설탕'으로 나옴.
+// 레몬은 상품명에 여러 용량이 나열되므로(3.5kg, 1.6kg, 2.5kg) 옵션에서 잡히는 용량 토큰만 사용.
+var MAPPING_VER = '2';
 var DEFAULT_MAPPING = [
-  { vendor:'레몬S25과', ours:'팬시 레몬 2.5kg' },
-  { vendor:'레몬S35과', ours:'팬시 레몬 3.5kg' },
-  { vendor:'레몬F45과', ours:'팬시 레몬 대과 5.4kg' },
-  { vendor:'미트폴마스코바도1kg', ours:'미트폴 비정제 원당 1kg' },
-  { vendor:'미트폴마스코바도1kg*3', ours:'미트폴 비정제 원당 1kgX3개' }
+  { vendor:'미트폴마스코바도15kg',  ours:'원당 15kg' },
+  { vendor:'미트폴마스코바도1kg*3', ours:'원당 3개' },
+  { vendor:'미트폴마스코바도1kg',   ours:'원당 1kg' },
+  { vendor:'레몬F45과', ours:'5.4kg' },
+  { vendor:'레몬S35과', ours:'3.5kg' },
+  { vendor:'레몬S25과', ours:'2.5kg' }
 ];
 function loadMapping() {
   try {
+    if (localStorage.getItem('settleMappingVer') !== MAPPING_VER) {
+      localStorage.setItem('settleMappingVer', MAPPING_VER);
+      localStorage.setItem('settleMapping', JSON.stringify(DEFAULT_MAPPING));
+      return DEFAULT_MAPPING.slice();
+    }
     var raw = localStorage.getItem('settleMapping');
     if (raw) return JSON.parse(raw);
   } catch(e) {}
