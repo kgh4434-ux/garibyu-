@@ -1140,7 +1140,9 @@ function buildVendorRow(vendorId, d) {
         }
       }
     } else {
-      r['상품명'] = product;
+      // 재니유 등: 토스(옵션명)·네이버(옵션정보)는 상품명에 수량/중량이 없어 옵션을 붙여야 함. 쿠팡은 상품명에 이미 포함되어 그대로.
+      var optJ = (d['옵션정보'] || d['옵션명'] || '').toString().trim();
+      r['상품명'] = (optJ && String(product).indexOf(optJ) < 0) ? (product + ', ' + optJ) : product;
     }
     r['운송장번호'] = '';
     return r;
