@@ -490,19 +490,58 @@ function parseOrderFile(wb) {
 }
 
 // 암호화 xlsx면 0000으로 자동 해제 시도 (네이버 다운로드 기본값)
+// 암호 걸린 xlsx 자동 해제: ① 0000(네이버 기본값) → ② 이 PC에 저장된 비밀번호 → ③ 입력창
+// 비밀번호는 코드에 넣지 않고 각자 브라우저(localStorage)에만 저장한다.
+const FILE_PW_KEY = 'dash.filePassword';
+async function tryDecrypt(file, pw) {
+  const wb = await XlsxPopulate.fromDataAsync(file, { password: pw });
+  const decrypted = await wb.outputAsync({ type: 'uint8array' });
+  return XLSX.read(decrypted, { type: 'array', cellDates: false });
+}
+function askFilePassword(fileName, errMsg) {
+  return new Promise(resolve => {
+    const bg = document.createElement('div');
+    bg.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,.45);display:flex;align-items:center;justify-content:center;z-index:50;';
+    bg.innerHTML =
+      '<div style="background:#fff;border-radius:12px;padding:22px 24px;width:380px;box-shadow:0 10px 40px rgba(0,0,0,.2);font-size:13px;">' +
+      '<div style="font-size:16px;font-weight:700;margin-bottom:6px;">파일 비밀번호 입력</div>' +
+      '<div style="color:var(--muted);margin-bottom:14px;word-break:break-all;"></div>' +
+      '<div style="position:relative;"><input type="password" autocomplete="off" style="width:100%;padding:10px 40px 10px 12px;border:1px solid var(--line);border-radius:8px;font-size:14px;" placeholder="다운로드할 때 정한 비밀번호">' +
+      '<button type="button" data-eye style="position:absolute;right:6px;top:5px;border:0;background:none;cursor:pointer;font-size:12px;color:var(--muted);">보기</button></div>' +
+      '<div data-err style="color:var(--bad);font-size:12px;min-height:18px;margin-top:6px;"></div>' +
+      '<label style="display:flex;gap:6px;align-items:center;margin:4px 0 16px;color:var(--ink);"><input type="checkbox" data-save checked> 이 PC에 저장 (다음부터 자동 해제)</label>' +
+      '<div style="display:flex;justify-content:flex-end;gap:8px;"><button type="button" data-cancel>취소</button><button type="button" data-ok class="primary">확인</button></div></div>';
+    bg.querySelector('div > div:nth-child(2)').textContent = fileName + ' 파일에 비밀번호가 걸려 있습니다.';
+    const inp = bg.querySelector('input[type=password]');
+    bg.querySelector('[data-err]').textContent = errMsg || '';
+    bg.querySelector('[data-eye]').onclick = () => { inp.type = inp.type === 'password' ? 'text' : 'password'; bg.querySelector('[data-eye]').textContent = inp.type === 'password' ? '보기' : '숨김'; };
+    const done = v => { bg.remove(); resolve(v); };
+    bg.querySelector('[data-cancel]').onclick = () => done(null);
+    bg.querySelector('[data-ok]').onclick = () => done({ pw: inp.value, save: bg.querySelector('[data-save]').checked });
+    inp.addEventListener('keydown', e => { if (e.key === 'Enter') bg.querySelector('[data-ok]').click(); if (e.key === 'Escape') done(null); });
+    document.body.appendChild(bg); inp.focus();
+  });
+}
 async function loadFile(file) {
   const buf = await file.arrayBuffer();
   try {
     return XLSX.read(buf, { type: 'array', cellDates: false });
   } catch (e) {
     if (typeof XlsxPopulate === 'undefined') throw e;
-    // xlsx-populate에 File 객체 직접 전달, 출력은 uint8array로 명시 (브라우저 default가 Blob이라 SheetJS가 못 읽음)
-    try {
-      const wb = await XlsxPopulate.fromDataAsync(file, { password: '0000' });
-      const decrypted = await wb.outputAsync({ type: 'uint8array' });
-      return XLSX.read(decrypted, { type: 'array', cellDates: false });
-    } catch (e2) {
-      throw new Error('파일 읽기 실패. 암호 해제도 실패(0000 시도): ' + (e2.message || e2));
+    try { return await tryDecrypt(file, '0000'); } catch (_) {}
+    let saved = null;
+    try { saved = localStorage.getItem(FILE_PW_KEY); } catch (_) {}
+    if (saved) { try { return await tryDecrypt(file, saved); } catch (_) {} }
+    let err = saved ? '저장된 비밀번호가 맞지 않습니다. 바뀐 비밀번호를 입력하세요.' : '';
+    for (;;) {
+      const ans = await askFilePassword(file.name, err);
+      if (!ans) throw new Error('비밀번호 입력 취소');
+      try {
+        const wb = await tryDecrypt(file, ans.pw);
+        try { if (ans.save) localStorage.setItem(FILE_PW_KEY, ans.pw); else localStorage.removeItem(FILE_PW_KEY); } catch (_) {}
+        toast(ans.save ? '파일 열림 · 비밀번호를 이 PC에 저장했습니다' : '파일 열림');
+        return wb;
+      } catch (_) { err = '비밀번호가 틀렸습니다. 다시 입력하세요.'; }
     }
   }
 }
